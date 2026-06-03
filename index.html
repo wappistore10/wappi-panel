@@ -221,6 +221,7 @@ body{background:var(--bg);color:var(--t);font-family:'DM Sans',sans-serif;font-s
     <button class="mtab on" onclick="switchTab('cot',this)">📱 Cotizador</button>
     <button class="mtab" onclick="switchTab('crm',this)">👥 Clientes</button>
     <button class="mtab" onclick="switchTab('pres',this)">📄 Presupuesto</button>
+    <button class="mtab" onclick="switchTab('prec',this)">💰 Precios</button>
   </div>
   <div id="sync-badge" title="Estado de sincronización"><div id="sync-dot"></div><span id="sync-lbl" style="display:none">sync</span></div>
   <button id="cfgbtn" onclick="openCfg()">⚙ Sync</button>
@@ -339,6 +340,18 @@ Presupuesto válido por 48 horas</textarea>
     <div style="font-size:11px;color:var(--td);text-align:center;margin-top:8px">Se descarga un archivo HTML · el cliente lo abre y puede imprimir como PDF · tu ganancia no aparece</div>
   </div>
 </div>
+
+<!-- ═══ PRECIOS TAB ═══ -->
+<div id="tab-prec" class="tcont">
+  <div style="max-width:860px;margin:0 auto;padding:20px 16px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:8px">
+      <div style="font-size:13px;color:var(--td)">Editá los costos — se guardan y sincronizan con todos los socios al instante.</div>
+      <button class="bg" onclick="resetPrecios()" style="color:var(--red);border-color:rgba(248,113,113,.3)">↺ Restaurar originales</button>
+    </div>
+    <div id="prec-list"></div>
+  </div>
+</div>
+
 <div id="moverlay" onclick="if(event.target===this)closeModal()">
   <div id="modal">
     <div class="mtit" id="mtit">Nuevo cliente</div>
@@ -852,6 +865,7 @@ function switchTab(id,btn){
   if(btn) btn.classList.add('on');
   if(id==='crm') renderCRM();
   if(id==='pres') populateQProdSel();
+  if(id==='prec') renderPrecios();
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -1029,6 +1043,96 @@ function genPresupuesto(){
 
 renderCats();
 renderProds();
+
+// ══════════════════════════════════════════════════════════════════
+//  PRECIOS
+// ══════════════════════════════════════════════════════════════════
+function applyCustomPrices(){
+  CATS.forEach(function(cat){
+    cat.items.forEach(function(item){
+      if(item.tiers){
+        item.tiers.forEach(function(tier,i){
+          var k=item.id+'_t'+i;
+          if(customPrices[k]!==undefined) tier.cost=parseFloat(customPrices[k]);
+        });
+      } else {
+        if(customPrices[item.id]!==undefined) item.cost=parseFloat(customPrices[item.id]);
+        if(customPrices[item.id+'_ok']!==undefined) item.ok=customPrices[item.id+'_ok'];
+      }
+    });
+  });
+}
+
+function savePrecio(key,value){
+  customPrices[key]=value;
+  if(fbReady&&preciosRef){
+    var upd={}; upd[key]=value;
+    preciosRef.update(upd);
+  } else {
+    localStorage.setItem('wappi_precios',JSON.stringify(customPrices));
+  }
+  applyCustomPrices();
+  renderProds();
+  if(curItem) renderCalc();
+}
+
+function resetPrecios(){
+  if(!confirm('¿Restaurar todos los costos a los valores originales?')) return;
+  customPrices={};
+  CATS.forEach(function(cat){
+    cat.items.forEach(function(item){
+      if(item.tiers){
+        item.tiers.forEach(function(tier,i){ tier.cost=DEFAULT_COSTS[item.id+'_t'+i]; });
+      } else {
+        item.cost=DEFAULT_COSTS[item.id];
+        item.ok=DEFAULT_COSTS[item.id+'_ok'];
+      }
+    });
+  });
+  if(fbReady&&preciosRef){ preciosRef.set(null); }
+  else { localStorage.removeItem('wappi_precios'); }
+  renderPrecios(); renderProds();
+  if(curItem) renderCalc();
+}
+
+function renderPrecios(){
+  var el=document.getElementById('prec-list');
+  if(!el) return;
+  var html='';
+  CATS.forEach(function(cat){
+    html+='<div style="background:var(--s1);border:1px solid var(--b1);border-radius:var(--rlg);padding:16px 20px;margin-bottom:12px">';
+    html+='<div style="font-size:11px;font-weight:600;color:var(--td);letter-spacing:.06em;text-transform:uppercase;margin-bottom:12px">'+esc(cat.label)+'</div>';
+    cat.items.forEach(function(item){
+      if(item.tiers){
+        html+='<div style="margin-bottom:8px"><div style="font-size:13px;font-weight:500;color:var(--t);margin-bottom:6px">'+esc(item.n)+'</div>';
+        item.tiers.forEach(function(tier,i){
+          var k=item.id+'_t'+i;
+          html+='<div style="display:flex;align-items:center;gap:10px;margin-bottom:5px;padding-left:12px">'
+            +'<span style="font-size:12px;color:var(--td);min-width:80px">x'+tier.min+(tier.max<9999?'–'+tier.max:'+')+' </span>'
+            +'<input type="number" min="0" step="0.5" value="'+tier.cost+'" onchange="savePrecio(\''+k+'\',parseFloat(this.value)||0)" '
+            +'style="width:90px;background:var(--bg2);border:1px solid var(--b1);border-radius:var(--rsm);padding:5px 8px;color:var(--y);font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:16px;text-align:center;outline:none">'
+            +'<span style="font-size:11px;color:var(--td)">USD c/u</span>'
+            +'</div>';
+        });
+        html+='</div>';
+      } else {
+        var isModified=customPrices[item.id]!==undefined&&customPrices[item.id]!==DEFAULT_COSTS[item.id];
+        html+='<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;padding:8px 10px;background:var(--bg2);border-radius:var(--r);border:1px solid '+(isModified?'rgba(255,214,0,.3)':'var(--b1)')+';">'
+          +'<div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:500;color:'+(item.ok?'var(--t)':'var(--td)')+'">'+esc(item.n)+'</div>'
+          +(isModified?'<div style="font-size:10px;color:var(--y)">modificado · original: USD '+DEFAULT_COSTS[item.id]+'</div>':'')
+          +'</div>'
+          +'<input type="number" min="0" value="'+item.cost+'" onchange="savePrecio(\''+item.id+'\',parseFloat(this.value)||0)" '
+          +'style="width:90px;background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:6px 8px;color:var(--y);font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:18px;text-align:center;outline:none">'
+          +'<span style="font-size:11px;color:var(--td)">USD</span>'
+          +'<label style="display:flex;align-items:center;gap:5px;cursor:pointer;font-size:12px;color:var(--td);flex-shrink:0">'
+          +'<input type="checkbox" '+(item.ok?'checked':'')+' onchange="savePrecio(\''+item.id+'_ok\',this.checked)" style="width:14px;height:14px;accent-color:var(--y);cursor:pointer"> stock</label>'
+          +'</div>';
+      }
+    });
+    html+='</div>';
+  });
+  el.innerHTML=html;
+}
 </script>
 
 <!-- ═══ FIREBASE CONFIG MODAL ═══ -->
@@ -1094,7 +1198,23 @@ if(sessionStorage.getItem('wappi_auth')==='1'){
 // ══════════════════════════════════════════════════════════════════
 //  FIREBASE SYNC
 // ══════════════════════════════════════════════════════════════════
-var fbReady=false, clientsRef=null;
+var fbReady=false, clientsRef=null, preciosRef=null;
+var customPrices={};
+var DEFAULT_COSTS={};
+
+// Save default costs on first load
+(function(){
+  CATS.forEach(function(cat){
+    cat.items.forEach(function(item){
+      if(item.tiers){
+        item.tiers.forEach(function(tier,i){ DEFAULT_COSTS[item.id+'_t'+i]=tier.cost; });
+      } else {
+        DEFAULT_COSTS[item.id]=item.cost;
+        DEFAULT_COSTS[item.id+'_ok']=item.ok;
+      }
+    });
+  });
+})();
 
 function setSyncDot(state){
   var d=document.getElementById('sync-dot');
@@ -1105,6 +1225,7 @@ function initFirebase(cfg){
   try{
     var app=firebase.apps.length?firebase.app():firebase.initializeApp(cfg);
     clientsRef=firebase.database().ref('wappi_clientes');
+    preciosRef=firebase.database().ref('wappi_precios');
     fbReady=true;
 
     firebase.database().ref('.info/connected').on('value',function(snap){
@@ -1119,6 +1240,14 @@ function initFirebase(cfg){
     },function(err){
       setSyncDot('err');
       console.error('Firebase read error:',err);
+    });
+
+    preciosRef.on('value',function(snap){
+      var data=snap.val();
+      if(data){ customPrices=data; applyCustomPrices(); }
+      if(document.getElementById('tab-prec').classList.contains('on')) renderPrecios();
+      if(curItem) renderCalc();
+      renderProds();
     });
     return true;
   }catch(e){
@@ -1183,5 +1312,7 @@ if(_savedCfg){
 // Fallback: load from localStorage if no Firebase
 if(!fbReady){
   clients=JSON.parse(localStorage.getItem('wappi_clients')||'[]');
+  var lp=localStorage.getItem('wappi_precios');
+  if(lp){ try{ customPrices=JSON.parse(lp); applyCustomPrices(); }catch(e){} }
 }
 </script>
